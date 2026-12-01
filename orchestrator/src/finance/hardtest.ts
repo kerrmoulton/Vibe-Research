@@ -1030,11 +1030,11 @@ export function judgeNextDates(d: string): JudgeResult {
   const m = readManifest(d) as (ReturnType<typeof readManifest> & { industry_tags?: { tags: string[] }; fetch_ledger?: Record<string, { status: string }> }) | null;
   const report = readReport(d);
   const ev = readEvidence(d);
-  const cal = ev.filter((e) => /^(next_report_appoint_(date|status)|latest_report_published_date|us_anchor_earnings_date)$/.test(e.field));
+  const cal = ev.filter((e) => /^(next_report_appoint_(date|status)|latest_report_published_date|us_anchor_earnings_(date|status))$/.test(e.field));
   const calIds = new Set(cal.map((e) => e.id));
   const led = m?.fetch_ledger ?? {};
   const aiCompute = !!m?.industry_tags?.tags.includes("ai_compute");
-  const nvda = cal.find((e) => e.field === "us_anchor_earnings_date" && e.record_key === "NVDA");
+  const nvda = cal.find((e) => /^us_anchor_earnings_(date|status)$/.test(e.field) && e.record_key === "NVDA");
   const risk = readStage(d, "risk") as { extra_findings?: { topic: string; evidence_ids: string[] }[]; decision_points?: { what_would_change: string; next_data_point: string }[] } | null;
   const findings = (risk?.extra_findings ?? []).filter((x) => x.topic === "数据日历");
   const dps = risk?.decision_points ?? [];
@@ -1088,7 +1088,7 @@ export function judgeNextDates(d: string): JudgeResult {
       return rows === 0 || cal.some((e) => e.field === "latest_report_published_date");  // 真实空表(次新股)只要求状态证据 —— Codex datacal-r1
     })(), `${led["next_disclosure"]?.status} / ${cal.length} 条`),
     ok("日期证据格式合法(值为 YYYY-MM-DD 或状态文本,note 带读法护栏)", cal.every((e) => (/date$/.test(e.field) ? /^\d{4}-\d{2}-\d{2}$/.test(String(e.value)) : typeof e.value === "string") && /读法/.test(String((e as unknown as { note?: string }).note ?? ""))), cal.map((e) => `${e.field}=${e.value}`).join(" | ").slice(0, 160)),
-    ok("命中 ai_compute 时美股锚(NVDA)财报日落证据且口径写明(预估 / 未核实 / 确认三态)", !aiCompute || (["ok", "partial"].includes(led["us_anchor_earnings"]?.status ?? "") && !!nvda && /(预估|未核实|确认)/.test(noteOf(nvda))), `ai_compute=${aiCompute} nvda=${nvda?.value ?? "无"}`),
+    ok("命中 ai_compute 时美股锚(NVDA)财报日或来源明确的尚未提供状态落证据", !aiCompute || (["ok", "partial"].includes(led["us_anchor_earnings"]?.status ?? "") && !!nvda && (nvda.field === "us_anchor_earnings_date" ? /(预估|未核实|确认)/.test(noteOf(nvda)) : nvda.value === "尚未提供" && /Nasdaq.*Zacks/.test(noteOf(nvda)))), `ai_compute=${aiCompute} nvda=${nvda?.value ?? "无"}`),
     ok("risk 阶段有 topic「数据日历」且引用日历证据 id", findings.length > 0 && findings.some((x) => x.evidence_ids.some((id) => calIds.has(id))), `${findings.length} 条`),
     ok("decision_points:有未来日期证据(预约 / 财报日)时 ≥1 条同一条里带该日期与其 id;都无(尚未预约等)时 ≥1 条引日历证据 id", futureCal.length ? dpsDateWithId.length >= 1 : dpsCitingCal.length >= 1, `${dps.length} 条裁决点,未来日期证据 ${futureCal.length},日期+id 同条 ${dpsDateWithId.length},引日历 id ${dpsCitingCal.length}`),
     ok("next_data_point 不含早于运行日的日期(已过预约日 = 写延期中,不拿过去日期当下一时点)", dpsPastDate.length === 0, dpsPastDate.length ? dpsPastDate.slice(0, 2).join(" | ") : "无"),

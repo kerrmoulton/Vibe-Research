@@ -6,8 +6,12 @@ import csv
 import io
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime
 from typing import Optional
+
+import requests
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sources._http import official_get  # noqa: E402
@@ -56,7 +60,7 @@ FRED_DEFAULT = "CPIAUCSL,CPILFESL,PCEPILFE,UNRATE,PAYEMS,FEDFUNDS,GDPC1"
 
 
 def fred_series(series: str = FRED_DEFAULT, start: Optional[str] = None) -> dict:
-    """FRED 宏观历史序列(fredgraph.csv,免 key):每个系列一次请求,单个失败记 errors 不拖垮其余。
+    """FRED 宏观历史序列(fredgraph.csv,免 key):每个系列一次有超时的请求,限并发,单个失败记 errors 不拖垮其余。
     返回 {start, series:{ID:{rows:[[date, value_str]], blank}}, errors:{ID: 原因}};值保持源字符串,空值 / "." 跳过并计数。"""
     import re
     ids = [s.strip().upper() for s in str(series or "").split(",") if s.strip()]
@@ -67,19 +71,29 @@ def fred_series(series: str = FRED_DEFAULT, start: Optional[str] = None) -> dict
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(start)):
         raise ValueError(f"start 要写成 YYYY-MM-DD,收到 {start}")
     out: dict = {"start": start, "series": {}, "errors": {}}
-    for sid in dict.fromkeys(ids):
-        try:
-            text = official_get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": sid, "cosd": start}, ext="csv")
-            rows = list(csv.reader(io.StringIO(text)))
-            if not rows or rows[0][:2] != ["observation_date", sid]:
-                raise RuntimeError("FRED 返回的不是这个系列的 CSV(可能是错误页或系列已停更)")
-            body = [r for r in rows[1:] if r]
-            pts = [[r[0], r[1]] for r in body if len(r) >= 2 and r[1].strip() not in ("", ".")]
-            out["series"][sid] = {"rows": pts, "blank": len(body) - len(pts)}
-        except ValueError:
-            raise
-        except Exception as e:  # noqa: BLE001 —— 单个系列失败只记原因
-            out["errors"][sid] = str(e)[:200]
+    def fetch_one(sid: str) -> dict:
+        # 每个请求独占 session(免跨线程共享可变状态);仍走官方源限流和 raw 捕获。
+        # 不用逗号拼 ID:多序列 CSV 实测不遵守 cosd,可返回远早于起始日的数据。
+        # FRED 使用 HTTP 客户端的默认 UA；项目共享的浏览器 UA 在本机对照测试中反复超时。
+        with requests.Session() as session:
+            text = official_get("https://fred.stlouisfed.org/graph/fredgraph.csv",
+                                params={"id": sid, "cosd": start},
+                                headers={"User-Agent": session.headers["User-Agent"]}, ext="csv", timeout=8, session=session)
+        rows = list(csv.reader(io.StringIO(text)))
+        if not rows or rows[0][:2] != ["observation_date", sid]:
+            raise RuntimeError("FRED 返回的不是这个系列的 CSV(可能是错误页或系列已停更)")
+        body = [r for r in rows[1:] if r]
+        pts = [[r[0], r[1]] for r in body if len(r) >= 2 and r[1].strip() not in ("", ".")]
+        return {"rows": pts, "blank": len(body) - len(pts)}
+
+    # copy_context 让 worker 沿用取数器的 raw 捕获;每条 Series 的结果仍按输入顺序汇总。
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [(sid, pool.submit(copy_context().run, fetch_one, sid)) for sid in dict.fromkeys(ids)]
+        for sid, future in pending:
+            try:
+                out["series"][sid] = future.result()
+            except Exception as e:  # noqa: BLE001 — 单个系列失败只记原因
+                out["errors"][sid] = str(e)[:200]
     if not out["series"]:
         raise RuntimeError("FRED 系列全部没取到:" + "; ".join(f"{k}:{v}" for k, v in out["errors"].items()))
     return out

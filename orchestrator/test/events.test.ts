@@ -74,6 +74,7 @@ test("美股财报日:预估日标出来,写明是美东日期", () => {
     { field: "us_anchor_earnings_date", value: "2026-10-29", period: "2026-09-30", symbol: "AAPL", record_key: "AAPL", note: "AAPL 下一个财报日:预估日(交易所 / Zacks 口径,带 * );after market;财季止 2026-09-30;" },
     { field: "us_anchor_earnings_date", value: "2026-11-05", period: "n/a", symbol: "NVDA", record_key: "NVDA", note: "NVDA 下一个财报日:Nasdaq 页面日期,确认状态未核实(公司确认以 IR 为准);" },
     { field: "us_anchor_earnings_date", value: "2027-01-28", symbol: "MSFT" },
+    { field: "us_anchor_earnings_status", value: "尚未提供", symbol: "MU" },
   );
   const out = earningsEvents(e, F, T, name);
   assert.deepEqual(out.map((x) => [x.symbol, x.date, x.estimated]), [["AAPL", "2026-10-29", true], ["NVDA", "2026-11-05", false]]);

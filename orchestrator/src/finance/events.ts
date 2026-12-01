@@ -320,8 +320,13 @@ export async function eventCalendar(ctx: ServiceContext, query: Record<string, s
       const tickers = us.map((s) => s.symbol);
       const env = await get("us_anchor_earnings", undefined, { tickers: tickers.join(",") });
       if (!env || env.status === "failed") { gaps.push(`美股财报日:没取到${failedNote(env) ? `(${failedNote(env)})` : ""}`); return; }
-      const got = new Set(evsOf(env).filter((e) => e.field === "us_anchor_earnings_date").map((e) => str(e.symbol) || str(e.record_key)));
-      for (const t of tickers) if (!got.has(t)) gaps.push(`${label(t)} 财报日:没取到`);
+      const evidence = evsOf(env);
+      const symbolsFor = (field: string) => new Set(evidence.filter((e) => e.field === field).map((e) => str(e.symbol) || str(e.record_key)));
+      const got = symbolsFor("us_anchor_earnings_date");
+      const unavailable = symbolsFor("us_anchor_earnings_status");
+      for (const t of tickers) if (!got.has(t)) {
+        gaps.push(`${label(t)} 财报日:${unavailable.has(t) ? "Nasdaq 尚未提供" : "没取到"}`);
+      }
       events.push(...earningsEvents(env, from, to, nameOf));
     });
   }

@@ -8,7 +8,7 @@
 
 纪律:
   - 日期只报日期,不附方向判断;拿不到就 failed 出声,绝不造日期、绝不外推(镜像看板 _tools_intel_earnings.py 的铁律④)。
-  - 响应结构变化(success != true / data 缺失 / 文本里解析不出日期)= 契约错误,抛 RuntimeError,不当"没数据"。
+  - 上游明确说明尚未提供财报日时返回状态,不造日期;其他无法解析的响应仍是契约错误。
 """
 from __future__ import annotations
 
@@ -82,6 +82,10 @@ def next_disclosure(code: str, now: Optional[datetime] = None) -> dict:
 # 日期必须锚定在"report/announce/post … earnings/results … on <日期>"句式上,不能抓文案里第一个日期
 # (Codex datacal-r1:"fiscal quarter ended 07/31/2026; will announce earnings on 08/26/2026" 会抓错)
 _EARN_DATE_RE = re.compile(r"(?:report|announce|post|release)[^.]{0,60}?\bon\s+(\d{1,2})/(\d{1,2})/(\d{4})", re.IGNORECASE)
+_EARN_DATE_NOT_PROVIDED_RE = re.compile(
+    r"^Our vendor, Zacks Investment Research, hasn['’]t provided us with the upcoming earnings report date\.?$",
+    re.IGNORECASE,
+)
 _FISCAL_RE = re.compile(r"(?:Quarter|Year)\s+ending\s+([A-Za-z]{3,9})\.?\s+(\d{4})", re.IGNORECASE)
 _MONTHS = {m.lower(): i for i, m in enumerate(["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], start=1)}
 _MONTHS.update({m.lower(): i for i, m in enumerate(["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"], start=1)})
@@ -116,18 +120,21 @@ def _parse_earnings_text(text: str) -> dict:
 
 def us_anchor_earnings(tickers: str = "NVDA", now: Optional[datetime] = None) -> dict:
     """Nasdaq 单票财报日(逐 ticker 隔离失败;全失败才抛)。"""
-    out, errors = [], []
-    for t in [x.strip().upper() for x in tickers.split(",") if x.strip()]:
+    out, unavailable, errors = [], [], []
+    for t in dict.fromkeys(x.strip().upper() for x in tickers.split(",") if x.strip()):
         try:
             j = official_get(NASDAQ_EARNINGS_DATE.format(ticker=t), headers={"Accept": "application/json"}, as_json=True)
             raw_ref = last_raw_ref()
             text = str(((j or {}).get("data") or {}).get("reportText") or "")
             if not text:
                 raise DatacalError("Nasdaq earnings-date 响应无 reportText(结构变了或代码不存在)")
+            if _EARN_DATE_NOT_PROVIDED_RE.fullmatch(text.strip()):
+                unavailable.append({"ticker": t, "raw_ref": raw_ref, "text": text})
+                continue
             parsed = _parse_earnings_text(text)
             out.append({"ticker": t, **parsed, "raw_ref": raw_ref, "text": text[:300]})
         except Exception as e:  # noqa: BLE001 — 逐 ticker 隔离,汇总出声
             errors.append(f"{t}: {type(e).__name__}: {str(e)[:160]}")
-    if not out and errors:
+    if not out and not unavailable and errors:
         raise DatacalError("美股锚财报日全部失败:" + "; ".join(errors))
-    return {"today": _sh_today(now), "anchors": out, "errors": errors}
+    return {"today": _sh_today(now), "anchors": out, "unavailable": unavailable, "errors": errors}

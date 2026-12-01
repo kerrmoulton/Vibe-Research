@@ -138,3 +138,28 @@ def test_us_anchor_earnings_isolation(monkeypatch):
     monkeypatch.setattr(datacal, "official_get", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
     with pytest.raises(datacal.DatacalError):
         datacal.us_anchor_earnings("NVDA", now=NOW)
+
+
+def test_nasdaq_explicit_unavailable_is_not_a_parse_error(monkeypatch):
+    no_date = "Our vendor, Zacks Investment Research, hasn't provided us with the upcoming earnings report date."
+    replies = {
+        "NVDA": no_date,
+        "AAPL": "Apple will report earnings on 10/29/2026 after market close.",
+        "MU": "Unrecognized text, earnings information may have changed.",
+    }
+    monkeypatch.setattr(datacal, "official_get", lambda url, **kw: {"data": {"reportText": replies[url.split("/")[-2]]}})
+    monkeypatch.setattr(datacal, "last_raw_ref", lambda: "raw/nq.json")
+    ctx = {**CTX, "script": "us_anchor_earnings", "source": "nasdaq"}
+    r = datacal.us_anchor_earnings("NVDA", now=NOW)
+    assert r["anchors"] == [] and r["errors"] == []
+    m = mappers_datacal.us_anchor_earnings_map(r, ctx)
+    assert m["status"] == "ok" and m["extra"]["unavailable"] == ["NVDA"]
+    assert [(e["field"], e["value"], e["raw_ref"]) for e in m["evidence"]] == [
+        ("us_anchor_earnings_status", "尚未提供", "raw/nq.json"),
+    ]
+    mixed = mappers_datacal.us_anchor_earnings_map(datacal.us_anchor_earnings("NVDA,AAPL,MU", now=NOW), ctx)
+    assert mixed["status"] == "partial"
+    assert {e["field"] for e in mixed["evidence"]} == {"us_anchor_earnings_date", "us_anchor_earnings_status"}
+    assert "MU" in mixed["extra"]["errors"][0]
+    with pytest.raises(datacal.DatacalError, match="解析不出"):
+        datacal.us_anchor_earnings("MU", now=NOW)

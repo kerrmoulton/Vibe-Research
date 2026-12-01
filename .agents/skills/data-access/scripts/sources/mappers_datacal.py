@@ -46,6 +46,12 @@ def us_anchor_earnings_map(result: dict, ctx: dict) -> dict:
         actx = {**ctx, "symbol": a["ticker"], "market": "US"}
         evs.append(ev(actx, "us_anchor_earnings_date", a["date"], "日期", per, currency="n/a", as_of=today, record_key=a["ticker"], raw_ref=a.get("raw_ref"),
                       note=f"{a['ticker']} 下一个财报日:{est};{a.get('timing')};财季止 {a.get('fiscal_period_end') or '未注明'};" + CAL_GUARD))
+    unavailable = result.get("unavailable") or []
+    for a in unavailable:
+        actx = {**ctx, "symbol": a["ticker"], "market": "US"}
+        evs.append(ev(actx, "us_anchor_earnings_status", "尚未提供", "text", today or "n/a",
+                      as_of=today, record_key=a["ticker"], raw_ref=a.get("raw_ref"),
+                      note="Nasdaq 表示其供应商 Zacks 尚未提供下一次财报日期;" + CAL_GUARD))
     errors = result.get("errors") or []
     deg = []
     if errors:
@@ -53,5 +59,5 @@ def us_anchor_earnings_map(result: dict, ctx: dict) -> dict:
     if fiscal_missing:
         deg.append("财季未解析(period=n/a):" + ",".join(fiscal_missing))
     status = "ok" if evs and not errors else "partial" if evs else "failed"
-    return out(evs, extra={"source": "nasdaq", "errors": errors, "guard": CAL_GUARD},
+    return out(evs, extra={"source": "nasdaq", "errors": errors, "unavailable": [a["ticker"] for a in unavailable], "guard": CAL_GUARD},
                status=status, degraded=";".join(deg) if deg else None)

@@ -238,8 +238,9 @@ def _may_be_unavailable_object(resp) -> bool:
 
 
 def official_get(url: str, params: Optional[dict] = None, headers: Optional[dict] = None, timeout: int = 30,
-                 as_json: bool = False, ext: Optional[str] = None):
+                 as_json: bool = False, ext: Optional[str] = None, *, session: Any = None):
     """SEC / FINRA / CBOE / Treasury / CFTC / Nasdaq:按主机限流 + SEC UA 声明 + 友好错误;响应落盘。
+    可传入线程独占的 session;默认复用公共 session。
     raw 绑定:响应原文经 capture 落盘;因返回值为 json/str(非 Response),调用方若需本次 raw_ref 请在调用后立即用 last_raw_ref()(顺序调用场景)。
     """
     import requests
@@ -256,7 +257,8 @@ def official_get(url: str, params: Optional[dict] = None, headers: Optional[dict
     h.update(headers or {})
     _limiter_for(url).wait()
     try:
-        r = _session(True).get(url, params=params, headers=h, timeout=timeout)
+        client = session if session is not None else _session(True)
+        r = client.get(url, params=params, headers=h, timeout=timeout)
         cap = _current.get()
         if cap is not None:
             cap.record(r.content, ext or _guess_ext(r.headers.get("Content-Type", ""), r.url, r.content), r.url)
